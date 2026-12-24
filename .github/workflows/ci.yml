@@ -1,0 +1,68 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        env:
+          GIT_DEFAULT_HASH: sha256
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+
+      - name: Run unit and integration tests
+        run: mvn -B test
+
+      - name: Build Docker image
+        run: docker build -t yakvdb:ci .
+
+      - name: Smoke test TCP echo over Docker
+        run: |
+          set -euo pipefail
+          docker run -d --rm --network host -e PORT=5000 --name yakvdb-ci yakvdb:ci
+          trap 'docker rm -f yakvdb-ci >/dev/null 2>&1 || true' EXIT
+
+          for i in $(seq 1 30); do
+            if python3 -c 'import socket; s=socket.create_connection(("127.0.0.1", 5000), timeout=0.5); s.close()' 2>/dev/null; then
+              break
+            fi
+            sleep 0.5
+          done
+
+          python3 - <<'PY'
+          import socket, struct
+
+          def recv_exact(s, n):
+              buf = b""
+              while len(buf) < n:
+                  chunk = s.recv(n - len(buf))
+                  if not chunk:
+                      raise ConnectionError("connection closed")
+                  buf += chunk
+              return buf
+
+          payload = b"SET foo bar"
+          with socket.create_connection(("127.0.0.1", 5000), timeout=5) as s:
+              s.sendall(struct.pack("!I", len(payload)) + payload)
+              resp_len = struct.unpack("!I", recv_exact(s, 4))[0]
+              resp = recv_exact(s, resp_len)
+              assert resp_len == len(payload), f"bad len: {resp_len}"
+              assert resp == payload, f"bad payload: {resp!r}"
+          print("smoke test passed")
+          PY

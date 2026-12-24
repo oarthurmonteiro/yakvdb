@@ -1,0 +1,12 @@
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: my-java-app:25
+    environment:
+      JAVA_OPTS: "-XX:MaxRAMPercentage=75.0"
+      HOST: "0.0.0.0"
+      PORT: 5000
+    ports:
+      - "5000:5000"

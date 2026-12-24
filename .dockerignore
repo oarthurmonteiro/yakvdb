@@ -1,0 +1,8 @@
+.git
+.gitignore
+.idea
+*.iml
+target/
+build/
+out/
+.DS_Store
